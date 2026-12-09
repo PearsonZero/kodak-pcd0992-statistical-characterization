@@ -4,6 +4,8 @@
 
 Baetzel, J. (2026)
 
+*Clarified December 2026: §2, §4, §6, §7.1, §7.3, §7.4, §7.5 and §12. Computed values are unchanged. See [CORRECTIONS.md](../CORRECTIONS.md).*
+
 ---
 
 ## 1. Source Data
@@ -25,6 +27,8 @@ All metrics were computed using Python 3 with the following libraries:
 | NumPy | 1.x | Array operations, covariance, correlation, eigendecomposition |
 | SciPy | 1.x | Kurtosis, skewness (scipy.stats), local variance (scipy.ndimage) |
 | Pillow (PIL) | 10.x | Image loading and pixel array extraction |
+
+This environment describes the master script that generated the published JSONs and profile PDFs. That script is not included in the repository. The included `paper1_pca_characterization.py` reproduces the core PCA quantities and requires NumPy and Pillow only (CORRECTIONS.md §8).
 
 Images were loaded as 8-bit unsigned integer arrays and cast to 64-bit floating point prior to all computations. No preprocessing, normalization, or color space conversion was applied. All metrics were computed on the raw pixel values as distributed.
 
@@ -52,7 +56,7 @@ All values are reported to four decimal places for mean, standard deviation, var
 
 ## 4. Covariance Matrix
 
-The 3x3 covariance matrix was computed using numpy.cov on the stacked channel arrays [R, G, B] with shape (3, N). NumPy computes the sample covariance matrix with N-1 denominator (Bessel's correction) by default.
+The 3x3 covariance matrix was computed using numpy.cov on the stacked channel arrays [R, G, B] with shape (3, N). NumPy computes the sample covariance matrix with N-1 denominator (Bessel's correction) by default. The per-channel variance in Section 3 uses the N denominator, so the diagonal of the covariance matrix differs slightly from it (for kodim03 red, 1938.8467 and 1938.8418).
 
 The diagonal elements represent the variance of each channel. The off-diagonal elements represent the pairwise covariance between channels. The matrix is symmetric.
 
@@ -82,9 +86,9 @@ The eigendecomposition of the 3x3 covariance matrix was computed using numpy.lin
 
 **Variance Explained**: Each eigenvalue as a percentage of the total variance (sum of all three eigenvalues). Reported to two decimal places.
 
-**Eigenvector Loadings**: The three components (R, G, B) of each eigenvector, indicating the contribution of each channel to that principal axis. Reported to four decimal places.
+**Eigenvector Loadings**: The three components (R, G, B) of each eigenvector, indicating the contribution of each channel to that principal axis. Reported to four decimal places. Each eigenvector's sign is arbitrary (`eigh` may return v or −v); all published PC1 loadings are negative. Classifications use absolute loadings and blue independence uses the squared loading, so the sign does not affect them.
 
-**Residual Correlations in PCA Space**: After projecting the centered channel data into the eigenvector basis, pairwise correlations between the projected components are computed. These are exactly 0.000000 for all images by construction, confirming correct decomposition. This represents the theoretical ceiling for linear decorrelation achievable by the Karhunen-Loeve Transform [3].
+**Residual Correlations in PCA Space**: After projecting the centered channel data into the eigenvector basis, pairwise correlations between the projected components are computed. These are zero up to floating-point rounding for all images by construction, reported as 0.000000, confirming correct decomposition. This represents the theoretical ceiling for linear decorrelation achievable by the Karhunen-Loeve Transform [3]. Decorrelation removes linear correlation between components; it does not make them statistically independent.
 
 ---
 
@@ -92,7 +96,7 @@ The eigendecomposition of the 3x3 covariance matrix was computed using numpy.lin
 
 ### 7.1 Condition Number
 
-The condition number is defined as the ratio of the largest to smallest eigenvalue. This measures the elongation of the color distribution ellipsoid in three-dimensional RGB space. High values indicate a near-degenerate distribution where most variance is concentrated along a single axis. Low values indicate a more spherical distribution where each channel carries independent information. Reported to two decimal places.
+The condition number is defined as the ratio of the largest to smallest eigenvalue. This measures the elongation of the color distribution ellipsoid in three-dimensional RGB space. High values indicate a near-degenerate distribution where most variance is concentrated along a single axis. Low values indicate a more spherical distribution, with variance spread across all three principal axes. Reported to two decimal places.
 
 ### 7.2 Eigenvalue Ratios
 
@@ -104,7 +108,7 @@ The fraction of blue channel variance not captured by the first principal compon
 
 Blue Independence = (1 - (blue_loading_PC1^2 x lambda1 / Var(B))) x 100
 
-This metric quantifies how much unique information the blue channel carries independent of the dominant variance axis. Reported to one decimal place.
+This metric quantifies how far the blue channel departs from the dominant variance axis. The remaining blue variance lies along PC2 and PC3, which also involve R and G, so it is not a measure of information unique to blue. "Independence" is the metric's historical name. Reported to one decimal place.
 
 ### 7.4 Dimensionality Tier Classification
 
@@ -112,13 +116,13 @@ Each image is classified into one of five tiers based on the percentage of total
 
 | Tier | Threshold | Interpretation |
 |---|---|---|
-| Three-Dimensional | PC1 < 75% | Each channel carries substantial unique information |
-| Two-Dimensional | PC1 75-85% | Two independent dimensions of color variation |
+| Three-Dimensional | PC1 < 75% | All three principal axes carry substantial variance |
+| Two-Dimensional | PC1 75-85% | Two principal axes carry substantial variance |
 | Weakly One-Dimensional | PC1 85-93% | Dominated by one axis but secondary components carry measurable variance |
 | Strongly One-Dimensional | PC1 93-97% | Primary axis captures nearly all variance |
 | Near-Degenerate | PC1 > 97% | Three channels function as near-copies of a single signal |
 
-These thresholds were established in Baetzel (2026) [2] based on the observed clustering of the 24 Kodak images along the PC1 variance axis and produce the five non-overlapping tiers documented in that paper.
+These thresholds were established in Baetzel (2026) [2] based on the observed clustering of the 24 Kodak images along the PC1 variance axis. The tiers do not overlap in PC1 by construction. Their condition-number ranges overlap (CORRECTIONS.md §3, erratum 5).
 
 ### 7.5 Eigenvector Pattern Classification
 
@@ -133,6 +137,8 @@ The PC1 eigenvector loading pattern is classified programmatically based on the 
 | Blue dominant | B is the highest loading and B > 0.59 |
 
 If no specific pattern matches, classification falls back to the channel with the highest absolute loading.
+
+The rules are applied in the order listed. They reproduce the published classification for all 24 images, and the published records under these rules are the canonical classification reference. Manuscript Table 4 and the classifier in `paper1_pca_characterization.py` use different thresholds and differ on five images each (CORRECTIONS.md §2).
 
 ### 7.6 PC1 Dominant Channel
 
@@ -194,7 +200,9 @@ The file kodak_suite_master_stats.json contains all 24 per-image records in a si
 
 ## 12. Reproducibility
 
-All computations are deterministic. Given the same 24 PNG source files from the Kodak PCD0992 distribution, the same Python environment, and the same computation pipeline described above, all reported values will reproduce exactly.
+All computations are deterministic up to floating-point precision. Given the same 24 PNG source files from the Kodak PCD0992 distribution, the same Python environment and the same computation pipeline, the reported values reproduce at their published precision.
+
+The archived records can be verified without the images using `scripts/verify_records.py`, which checks file integrity, internal consistency and classifications. That verification is distinct from pixel-level reproduction.
 
 The classification thresholds (Section 7.4, 7.5) and redundancy profile logic (Section 10) are fixed parameters, not fitted to data. Changing these thresholds will change the tier assignments and profile text but will not affect any of the underlying computed metrics.
 
