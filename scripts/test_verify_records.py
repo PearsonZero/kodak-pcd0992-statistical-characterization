@@ -19,7 +19,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 COPY = ["baseline", "scripts", "baetzel_2026_kodak_pca_characterization.pdf",
-        "paper1_pca_characterization.py"]
+        "paper1_pca_characterization.py", "README.md", "CORRECTIONS.md"]
 
 
 def edit_json(name, fn):
@@ -50,6 +50,25 @@ def set_path(path, value):
             d = d[k]
         d[path[-1]] = value
     return fn
+
+
+def edit_text(rel, old, new):
+    def apply(root):
+        p = root / rel
+        text = p.read_text(encoding="utf-8")
+        assert text.count(old) == 1, f"test fixture not found once in {rel}: {old!r}"
+        p.write_text(text.replace(old, new), encoding="utf-8")
+    return apply
+
+
+MANIFEST = "scripts/historical_manifest.sha256"
+
+
+def manifest_lines(fn):
+    def apply(root):
+        p = root / MANIFEST
+        p.write_text("\n".join(fn(p.read_text().splitlines())) + "\n")
+    return apply
 
 
 def flip_byte(rel):
@@ -87,7 +106,25 @@ CASES = [
     ("eigenvector pattern changed", both("kodim06", set_path(["derived_metrics", "eigenvector_pattern"], "Green dominant")), "[pattern]", []),
     ("dominant channel changed", both("kodim24", set_path(["derived_metrics", "pc1_dominant_channel"], "Red")), "[dominant_channel]", []),
     ("profile text inconsistent", both("kodim14", set_path(["redundancy_profile", "blue_channel"], "47.6% independent  |  Moderate decoupling from PC1")), "[profile_text]", []),
-    ("suite extreme changed", both("kodim20", set_path(["correlations", "average_absolute"], 0.990300)), "[suite]", []),
+    ("record changes a README extreme", both("kodim20", set_path(["correlations", "average_absolute"], 0.990300)), "[docs]", []),
+    # Manifest coverage
+    ("manifest entry missing", manifest_lines(lambda l: l[:-1]), "[manifest]", []),
+    ("manifest entry duplicated", manifest_lines(lambda l: l + [l[0]]), "[manifest]", []),
+    ("manifest entry unexpected", manifest_lines(lambda l: l + ["0" * 64 + "  baseline/extra.json"]), "[manifest]", []),
+    ("manifest entry malformed", manifest_lines(lambda l: [l[0].replace("  ", " ", 1)] + l[1:]), "[manifest]", []),
+    # Documentation tables
+    ("README tier membership", edit_text("README.md", "|3    |kodim02, kodim03, kodim23", "|3    |kodim03, kodim14, kodim23"), "[docs]", []),
+    ("README condition range", edit_text("README.md", "|7.55-165.41  ", "|7.55-9.36    "), "[docs]", []),
+    ("README pattern count", edit_text("README.md", "|Blue dominant     |1    |", "|Blue dominant     |2    |"), "[docs]", []),
+    ("README pattern membership", edit_text("README.md", "|kodim07, kodim13, kodim20, kodim24 ", "|kodim07, kodim13, kodim20, kodim23 "), "[docs]", []),
+    ("README Avg |r| extreme", edit_text("README.md", "kodim20: 0.9768", "kodim20: 0.9903"), "[docs]", []),
+    ("README PC1 tie", edit_text("README.md", "kodim06, kodim20: 98.42% (tied)", "kodim20: 98.42%"), "[docs]", []),
+    ("README pair extreme", edit_text("README.md", "kodim03 R-B: 0.2890", "kodim03 R-B: 0.2900"), "[docs]", []),
+    ("README table missing", edit_text("README.md", "|Pattern           |Count|Images", "|Loading pattern   |Total|Images"), "[docs]", []),
+    ("CORRECTIONS manuscript list", edit_text("CORRECTIONS.md", "| kodim06 | Green dominant | Red dominant |", "| kodim07 | Green dominant | Red dominant |"), "[docs]", []),
+    ("CORRECTIONS script list", edit_text("CORRECTIONS.md", "| kodim22 | Mixed | Blue dominant |", "| kodim22 | Mixed | Red dominant |"), "[docs]", []),
+    ("CORRECTIONS condition range", edit_text("CORRECTIONS.md", "**28.63–298.45**", "**28.63–107.60**"), "[docs]", []),
+    ("CORRECTIONS.md missing", lambda r: (r / "CORRECTIONS.md").unlink(), "[docs]", []),
 ]
 
 
@@ -118,6 +155,16 @@ def main():
             mutate(root)
             p = run(root, ["--output", str(tmp / f"out-{n}"), *args])
             results.append((name, p.returncode == 1 and tag in p.stdout))
+
+        # A failed eigenvector check must not also be counted as passed.
+        root = fresh_copy(tmp)
+        both("kodim22", set_path(["eigendecomposition", "PC2", "eigenvector", "R"], 0.6))(root)
+        out = tmp / "out-counts"
+        run(root, ["--output", str(out)])
+        rj = json.loads((out / "report.json").read_text())
+        results.append(("failed check not counted as passed",
+                        rj["checks_passed"].get("eigenvectors") == 23
+                        and any(f.startswith("[eigenvectors] kodim22") for f in rj["failures"])))
 
         root = fresh_copy(tmp)
         used = tmp / "out-reused"

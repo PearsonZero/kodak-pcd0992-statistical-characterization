@@ -9,8 +9,9 @@ It checks the following:
 
   1. Population: exactly 24 per-image JSONs, 24 profile PDFs and the
      suite master JSON, with nothing missing and nothing unexpected.
-  2. Integrity: the SHA-256 of every historical file matches the
-     manifest recorded at commit 683e26f.
+  2. Integrity: the manifest lists exactly the 51 historical files
+     (no missing, duplicate, unexpected or malformed entries), and each
+     file's SHA-256 matches the value recorded at commit 683e26f.
   3. Master consistency: each master entry is identical to its
      per-image JSON.
   4. Internal consistency: derived values recompute from the stored
@@ -20,11 +21,11 @@ It checks the following:
   5. Classification: dimensionality tier, eigenvector pattern
      (docs/methodology.md §7.5), blue-independence tier, PC1 dominant
      channel and the redundancy-profile text.
-  6. Suite summary: the extremes, tier memberships and ranges, and
-     pattern memberships published in the README.
-  7. Documented discrepancies: the images on which the manuscript's
-     Table 4 and the historical script's classifier differ from the
-     published classification (CORRECTIONS.md §2).
+  6. Documentation: the README tier, pattern and extremes tables, and
+     the CORRECTIONS.md §2 discrepancy tables and §3 condition-number
+     ranges, are read from the documents and compared with values
+     derived from the records. Manuscript Table 4 is encoded below as
+     printed; the manuscript itself is covered by the manifest.
 
 The report is written only to a new or empty folder outside
 `baseline/`. Any missing, unexpected, invalid or mismatched value
@@ -38,6 +39,7 @@ import datetime
 import hashlib
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -50,48 +52,9 @@ H2, H4, H6 = 0.005, 0.00005, 0.0000005
 H1 = 0.05
 
 # ---------------------------------------------------------------------------
-# Canonical suite summary (README, December 2026 correction)
+# Manuscript Table 4 as printed (kodim03 and kodim09 are not listed). The
+# manuscript PDF itself is covered by the SHA-256 manifest.
 # ---------------------------------------------------------------------------
-EXPECTED_TIERS = {
-    "Three-Dimensional": ["kodim02", "kodim03", "kodim23"],
-    "Two-Dimensional": ["kodim14"],
-    "Weakly One-Dimensional": ["kodim04", "kodim05", "kodim07", "kodim09",
-                               "kodim11", "kodim18", "kodim21", "kodim22"],
-    "Strongly One-Dimensional": ["kodim01", "kodim08", "kodim10", "kodim12",
-                                 "kodim15", "kodim16", "kodim19"],
-    "Near-Degenerate": ["kodim06", "kodim13", "kodim17", "kodim20", "kodim24"],
-}
-# Published PC1 % range and condition-number range per tier.
-EXPECTED_TIER_RANGES = {
-    "Three-Dimensional": ((69.27, 73.37), (7.55, 165.41)),
-    "Two-Dimensional": ((81.60, 81.60), (29.44, 29.44)),
-    "Weakly One-Dimensional": ((86.87, 91.91), (28.63, 298.45)),
-    "Strongly One-Dimensional": ((93.36, 96.96), (95.39, 824.20)),
-    "Near-Degenerate": ((97.36, 98.42), (160.51, 1739.16)),
-}
-EXPECTED_PATTERNS = {
-    "Green dominant": ["kodim03", "kodim05", "kodim08", "kodim09", "kodim10",
-                       "kodim16", "kodim17"],
-    "Green-Blue coupled": ["kodim01", "kodim04", "kodim11", "kodim12",
-                           "kodim15", "kodim21"],
-    "Red dominant": ["kodim02", "kodim06", "kodim14", "kodim18", "kodim19",
-                     "kodim23"],
-    "Balanced": ["kodim07", "kodim13", "kodim20", "kodim24"],
-    "Blue dominant": ["kodim22"],
-}
-EXPECTED_EXTREMES = {
-    "avg_abs_r_min": ("kodim03", 0.520314),
-    "avg_abs_r_max": ("kodim20", 0.976775),
-    "condition_min": ("kodim23", 7.55),
-    "condition_max": ("kodim20", 1739.16),
-    "pc1_min": ("kodim03", 69.27),
-    "pc1_max_published": (["kodim06", "kodim20"], 98.42),
-    "blue_min": ("kodim15", 2.3),
-    "blue_max": ("kodim03", 52.0),
-    "pair_max": ("kodim20", "R_G", 0.995513),
-    "pair_min": ("kodim03", "R_B", 0.288997),
-}
-# Manuscript Table 4 as printed (kodim03 and kodim09 are not listed).
 MANUSCRIPT_TABLE4 = {
     "kodim07": "Balanced", "kodim13": "Balanced", "kodim20": "Balanced",
     "kodim24": "Balanced",
@@ -106,8 +69,6 @@ MANUSCRIPT_TABLE4 = {
     "kodim04": "Blue dominant", "kodim21": "Blue dominant",
     "kodim22": "Blue dominant",
 }
-EXPECTED_MANUSCRIPT_DIFF = ["kodim03", "kodim04", "kodim06", "kodim09", "kodim21"]
-EXPECTED_SCRIPT_DIFF = ["kodim01", "kodim12", "kodim15", "kodim22", "kodim23"]
 
 TIER_ORDER = [(75, "Three-Dimensional"), (85, "Two-Dimensional"),
               (93, "Weakly One-Dimensional"), (97, "Strongly One-Dimensional"),
@@ -242,21 +203,49 @@ def check_population(base, rep):
         rep.ok("population")
 
 
+MANIFEST_LINE = re.compile(r"^([0-9a-f]{64})  (\S(?:.*\S)?)$")
+
+
+def expected_historical_paths():
+    paths = ["baetzel_2026_kodak_pca_characterization.pdf", "paper1_pca_characterization.py",
+             "baseline/kodak_suite_master_stats.json"]
+    paths += [f"baseline/{i.upper()}_STATISTICAL_PROFILE.pdf" for i in IDS]
+    paths += [f"baseline/{i}_stats.json" for i in IDS]
+    return set(paths)  # 51 paths
+
+
 def check_manifest(base, manifest, rep):
     if not manifest.is_file():
-        rep.fail("integrity", f"manifest not found: {manifest}")
+        rep.fail("manifest", f"manifest not found: {manifest}")
         return
-    for line in manifest.read_text().splitlines():
-        if not line.strip():
+    entries = {}
+    valid = True
+    for n, line in enumerate(manifest.read_text().splitlines(), 1):
+        m = MANIFEST_LINE.match(line)
+        if not m:
+            rep.fail("manifest", f"line {n}: malformed entry {line!r}")
+            valid = False
             continue
-        digest, rel = line.split(None, 1)
-        rel = rel.strip()
+        digest, rel = m.groups()
+        if rel in entries:
+            rep.fail("manifest", f"line {n}: duplicate entry for {rel}")
+            valid = False
+            continue
+        entries[rel] = digest
+    want = expected_historical_paths()
+    for rel in sorted(want - set(entries)):
+        rep.fail("manifest", f"missing entry: {rel}")
+        valid = False
+    for rel in sorted(set(entries) - want):
+        rep.fail("manifest", f"unexpected entry: {rel}")
+        valid = False
+    if valid:
+        rep.ok("manifest")
+    for rel in sorted(want & set(entries)):
         path = base / Path(rel).name if rel.startswith("baseline/") else REPO / rel
         if not path.is_file():
             rep.fail("integrity", f"missing historical file: {rel}")
-            continue
-        actual = hashlib.sha256(path.read_bytes()).hexdigest()
-        if actual != digest:
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != entries[rel]:
             rep.fail("integrity", f"SHA-256 mismatch: {rel}")
         else:
             rep.ok("integrity")
@@ -304,6 +293,8 @@ def check_record(i, d, rep, summary):
     try:
         if d["metadata"]["image_id"] != i:
             rep.fail("identity", f"{i}: metadata.image_id is {d['metadata']['image_id']!r}")
+        else:
+            rep.ok("identity")
         c = {k: num(d, "correlations", k) for k in ("R_G", "R_B", "G_B", "average_absolute")}
         cov = {k: num(d, "covariance_matrix", k) for k in ("RR", "GG", "BB", "RG", "RB", "GB")}
         ev = [num(d, "eigendecomposition", p, "eigenvalue") for p in ("PC1", "PC2", "PC3")]
@@ -322,9 +313,10 @@ def check_record(i, d, rep, summary):
         return
 
     # Correlations and Avg |r| (six decimal places)
-    for k in ("R_G", "R_B", "G_B"):
-        if not -1 <= c[k] <= 1:
-            rep.fail("correlation", f"{i}: {k} = {c[k]} outside [-1, 1]")
+    if all(-1 <= c[k] <= 1 for k in ("R_G", "R_B", "G_B")):
+        rep.ok("correlation")
+    else:
+        rep.fail("correlation", f"{i}: a pairwise correlation lies outside [-1, 1]")
     s = sum(abs(c[k]) for k in ("R_G", "R_B", "G_B"))
     avg_iv = ((s - 3 * H6) / 3, (s + 3 * H6) / 3)
     if overlaps(avg_iv, iv(c["average_absolute"], H6)):
@@ -362,15 +354,19 @@ def check_record(i, d, rep, summary):
 
     # Eigenvectors: unit length and mutually orthogonal (four decimal places)
     tol_n = 2 * 3 * H4 * 1.0001 + 3 * H4 * H4
+    ev_ok = True
     for k in range(3):
         n = sum(x * x for x in vec[k])
         if abs(n - 1) > tol_n:
             rep.fail("eigenvectors", f"{i}: PC{k + 1} squared norm {n:.6f}")
+            ev_ok = False
     for a, b in ((0, 1), (0, 2), (1, 2)):
         dot = sum(x * y for x, y in zip(vec[a], vec[b]))
         if abs(dot) > 2 * 3 * H4 + 3 * H4 * H4:
             rep.fail("eigenvectors", f"{i}: PC{a + 1}·PC{b + 1} = {dot:.6f}")
-    rep.ok("eigenvectors")
+            ev_ok = False
+    if ev_ok:
+        rep.ok("eigenvectors")
 
     # Residual correlations in PCA space (reported as zero)
     if any(r != 0 for r in res):
@@ -446,74 +442,179 @@ def check_record(i, d, rep, summary):
     }
 
 
-def check_suite(summary, rep):
+# ---------------------------------------------------------------------------
+# Documentation tables (README.md and CORRECTIONS.md)
+# ---------------------------------------------------------------------------
+KODIM = re.compile(r"kodim\d{2}")
+NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def md_table(text, *header_tokens):
+    """Rows (lists of cells) of the first Markdown table whose header row
+    contains every token. Returns None if no such table exists."""
+    lines = text.splitlines()
+    for n, line in enumerate(lines):
+        if line.startswith("|") and all(t in line for t in header_tokens):
+            rows = []
+            for row in lines[n + 1:]:
+                if not row.startswith("|"):
+                    break
+                cells = [c.strip() for c in re.split(r"(?<!\\)\|", row.strip())[1:-1]]
+                if all(set(c) <= set("-: ") for c in cells):
+                    continue
+                rows.append(cells)
+            return rows
+    return None
+
+
+def section(text, start, stop):
+    a = text.find(start)
+    if a < 0:
+        return ""
+    b = text.find(stop, a + len(start))
+    return text[a:b if b >= 0 else len(text)]
+
+
+def numbers(cell):
+    """Numbers in a cell, in order, as (float, decimal places)."""
+    out = []
+    for tok in NUMBER.findall(cell.replace("**", "")):
+        tok = tok.replace(",", "")
+        out.append((float(tok), len(tok.split(".")[1]) if "." in tok else 0))
+    return out
+
+
+def doc_range(cell):
+    vals = [v for v, _ in numbers(cell)]
+    return (vals[0], vals[-1]) if vals else None
+
+
+def check_docs(summary, readme, corrections, rep):
     if set(summary) != set(IDS):
-        rep.fail("suite", f"suite summary covers {len(summary)} of 24 images; "
-                 "skipped because per-image checks did not complete")
+        rep.fail("docs", f"documentation not checked: per-image checks covered {len(summary)} of 24 images")
         return
+    tiers = {t: [i for i in IDS if summary[i]["tier"] == t] for _, t in TIER_ORDER}
+    patterns = {}
+    for i in IDS:
+        patterns.setdefault(summary[i]["pattern"], []).append(i)
 
-    def by(key, fn):
-        v = fn(summary[i][key] for i in IDS)
-        return [i for i in IDS if summary[i][key] == v], v
+    def rng(ids, key):
+        v = [summary[i][key] for i in ids]
+        return (min(v), max(v))
 
-    def expect(name, got_ids, got_v, want_ids, want_v):
-        want_ids = want_ids if isinstance(want_ids, list) else [want_ids]
-        if got_ids == want_ids and got_v == want_v:
-            rep.ok("suite")
+    def compare(where, got, want):
+        if got == want:
+            rep.ok("docs")
         else:
-            rep.fail("suite", f"{name}: records give {got_ids} {got_v}, expected {want_ids} {want_v}")
+            rep.fail("docs", f"{where}: documentation gives {got}, records give {want}")
 
-    E = EXPECTED_EXTREMES
-    expect("Avg |r| min", *by("avg_abs_r", min), *E["avg_abs_r_min"])
-    expect("Avg |r| max", *by("avg_abs_r", max), *E["avg_abs_r_max"])
-    expect("condition min", *by("cond", min), *E["condition_min"])
-    expect("condition max", *by("cond", max), *E["condition_max"])
-    expect("PC1 min", *by("pc1", min), *E["pc1_min"])
-    expect("PC1 max (published precision)", *by("pc1", max), *E["pc1_max_published"])
-    expect("blue min", *by("blue", min), *E["blue_min"])
-    expect("blue max", *by("blue", max), *E["blue_max"])
-    pairs = [(summary[i]["pairs"][k], i, k) for i in IDS for k in ("R_G", "R_B", "G_B")]
-    hi, lo = max(pairs), min(pairs)
-    expect("highest pair", [(hi[1], hi[2])], hi[0], [(E["pair_max"][0], E["pair_max"][1])], E["pair_max"][2])
-    expect("lowest pair", [(lo[1], lo[2])], lo[0], [(E["pair_min"][0], E["pair_min"][1])], E["pair_min"][2])
-    top = sorted(EXPECTED_EXTREMES["pc1_max_published"][0], key=lambda i: -summary[i]["pc1_exact"])
-    rep.note("PC1 maximum: " + ", ".join(f"{i} {summary[i]['pc1_exact']:.4f}%" for i in top)
-             + " from stored eigenvalues; tied at the published 98.42%")
+    # README: dimensionality tiers
+    rows = md_table(readme, "Tier", "PC1 Range", "Condition Number Range")
+    if rows is None:
+        rep.fail("docs", "README dimensionality-tier table not found")
+    else:
+        seen = []
+        for cells in rows:
+            if len(cells) != 5:
+                rep.fail("docs", f"README tier row malformed: {cells}")
+                continue
+            name = cells[0].split(" (")[0]
+            seen.append(name)
+            ids = tiers.get(name, [])
+            compare(f"README tier {name} images", KODIM.findall(cells[4]), ids)
+            compare(f"README tier {name} count", cells[3], str(len(ids)))
+            compare(f"README tier {name} PC1 range", doc_range(cells[1]), rng(ids, "pc1") if ids else None)
+            compare(f"README tier {name} condition range", doc_range(cells[2]), rng(ids, "cond") if ids else None)
+        compare("README tier names", seen, [t for _, t in TIER_ORDER])
 
-    for tier, members in EXPECTED_TIERS.items():
-        got = [i for i in IDS if summary[i]["tier"] == tier]
-        if got != members:
-            rep.fail("suite", f"tier {tier}: records give {got}, expected {members}")
+    # README: eigenvector patterns
+    rows = md_table(readme, "Pattern", "Count", "Images")
+    if rows is None:
+        rep.fail("docs", "README eigenvector-pattern table not found")
+    else:
+        doc = {}
+        for cells in rows:
+            if len(cells) != 3:
+                rep.fail("docs", f"README pattern row malformed: {cells}")
+                continue
+            doc[cells[0]] = KODIM.findall(cells[2])
+            compare(f"README pattern {cells[0]} count", cells[1], str(len(doc[cells[0]])))
+        compare("README pattern table", doc, patterns)
+
+    # README: suite extremes
+    rows = md_table(readme, "Metric", "Low", "High")
+    if rows is None:
+        rep.fail("docs", "README suite-extremes table not found")
+    else:
+        pairs = {(i, k): summary[i]["pairs"][k] for i in IDS for k in ("R_G", "R_B", "G_B")}
+        metrics = {"Avg": "avg_abs_r", "Condition": "cond", "PC1": "pc1", "Blue": "blue"}
+        seen = set()
+        for cells in rows:
+            if len(cells) != 3:
+                rep.fail("docs", f"README extremes row malformed: {cells}")
+                continue
+            label = cells[0]
+            if label.startswith(("Highest", "Lowest")):
+                seen.add(label.split()[0])
+                cell = cells[2]
+                m = re.search(r"(kodim\d{2})\s+([RGB])-([RGB])", cell)
+                nums = numbers(cell.split(":")[-1])
+                if not m or not nums:
+                    rep.fail("docs", f"README extremes row malformed: {cells}")
+                    continue
+                pick = max if label.startswith("Highest") else min
+                (bi, bk), bv = pick(pairs.items(), key=lambda kv: kv[1])
+                v, dp = nums[0]
+                compare(f"README extremes {label}", (m.group(1), f"{m.group(2)}_{m.group(3)}", v),
+                        (bi, bk, round(bv, dp)))
+                continue
+            key = next((metrics[k] for k in metrics if label.startswith(k)), None)
+            if key is None:
+                rep.fail("docs", f"README extremes row not recognised: {label}")
+                continue
+            seen.add(key)
+            for cell, pick in ((cells[1], min), (cells[2], max)):
+                nums = numbers(cell.split(":")[-1])
+                if not nums:
+                    rep.fail("docs", f"README extremes {label}: no value in {cell!r}")
+                    continue
+                best = pick(summary[i][key] for i in IDS)
+                ids = [i for i in IDS if summary[i][key] == best]
+                v, dp = nums[0]
+                compare(f"README extremes {label} {pick.__name__}", (KODIM.findall(cell), v),
+                        (ids, round(best, dp)))
+        compare("README extremes rows", sorted(seen), sorted(set(metrics.values()) | {"Highest", "Lowest"}))
+
+    # CORRECTIONS.md §2: discrepancy lists, both columns
+    ms_ids = [i for i in IDS if MANUSCRIPT_TABLE4.get(i) != summary[i]["pattern"]]
+    sc_ids = [i for i in IDS if summary[i]["script_pattern"] != summary[i]["pattern"]]
+    for title, stop, ids, other in (
+            ("**Manuscript Table 4.**", "**Historical script classifier.**", ms_ids,
+             lambda i: MANUSCRIPT_TABLE4.get(i, "not listed")),
+            ("**Historical script classifier.**", "## 3.", sc_ids,
+             lambda i: summary[i]["script_pattern"])):
+        rows = md_table(section(corrections, title, stop), "Image", "canonical")
+        if rows is None:
+            rep.fail("docs", f"CORRECTIONS.md table under {title} not found")
             continue
-        (p_lo, p_hi), (c_lo, c_hi) = EXPECTED_TIER_RANGES[tier]
-        pr = (min(summary[i]["pc1"] for i in got), max(summary[i]["pc1"] for i in got))
-        cr = (min(summary[i]["cond"] for i in got), max(summary[i]["cond"] for i in got))
-        if pr != (p_lo, p_hi) or cr != (c_lo, c_hi):
-            rep.fail("suite", f"tier {tier}: ranges PC1 {pr} condition {cr}")
-        else:
-            rep.ok("suite")
-    if sum(len(v) for v in EXPECTED_TIERS.values()) != 24:
-        rep.fail("suite", "tier table does not cover 24 images")
-    for pat, members in EXPECTED_PATTERNS.items():
-        got = [i for i in IDS if summary[i]["pattern"] == pat]
-        if got != members:
-            rep.fail("suite", f"pattern {pat}: records give {got}, expected {members}")
-        else:
-            rep.ok("suite")
-    if sum(len(v) for v in EXPECTED_PATTERNS.values()) != 24:
-        rep.fail("suite", "pattern table does not cover 24 images")
+        got = [(c[0], c[1], c[2]) for c in rows if len(c) == 3]
+        compare(f"CORRECTIONS.md {title.strip('*.')} table", got,
+                [(i, other(i), summary[i]["pattern"]) for i in ids])
 
-    # Documented discrepancies (CORRECTIONS.md §2)
-    ms = [i for i in IDS if MANUSCRIPT_TABLE4.get(i) != summary[i]["pattern"]]
-    sc = [i for i in IDS if summary[i]["script_pattern"] != summary[i]["pattern"]]
-    if ms != EXPECTED_MANUSCRIPT_DIFF:
-        rep.fail("discrepancies", f"manuscript Table 4 differs on {ms}, documented {EXPECTED_MANUSCRIPT_DIFF}")
+    # CORRECTIONS.md §3: condition-number ranges by tier (published column)
+    rows = md_table(corrections, "Tier", "Manuscript Table 2", "Published records")
+    if rows is None:
+        rep.fail("docs", "CORRECTIONS.md condition-number table not found")
     else:
-        rep.ok("discrepancies")
-    if sc != EXPECTED_SCRIPT_DIFF:
-        rep.fail("discrepancies", f"historical script classifier differs on {sc}, documented {EXPECTED_SCRIPT_DIFF}")
-    else:
-        rep.ok("discrepancies")
+        got = {c[0]: doc_range(c[3]) for c in rows if len(c) == 4}
+        compare("CORRECTIONS.md condition-number ranges", got,
+                {t: rng(ids, "cond") for t, ids in tiers.items()})
+
+    top = sorted((i for i in IDS if summary[i]["pc1"] == max(summary[j]["pc1"] for j in IDS)),
+                 key=lambda i: -summary[i]["pc1_exact"])
+    if len(top) > 1:
+        rep.note("PC1 maximum: " + ", ".join(f"{i} {summary[i]['pc1_exact']:.4f}%" for i in top)
+                 + f" from stored eigenvalues; tied at the published {summary[top[0]]['pc1']:.2f}%")
 
 
 def prepare_output(out, base):
@@ -530,6 +631,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--baseline", default=str(REPO / "baseline"))
     ap.add_argument("--manifest", default=str(REPO / "scripts" / "historical_manifest.sha256"))
+    ap.add_argument("--docs", default=str(REPO), help="folder containing README.md and CORRECTIONS.md")
     ap.add_argument("--output", default=None,
                     help="new or empty folder for the report "
                          "(default: verification_output/run-<UTC timestamp>)")
@@ -549,7 +651,15 @@ def main():
     for i in IDS:
         if i in records:
             check_record(i, records[i], rep, summary)
-    check_suite(summary, rep)
+    docs = {}
+    for name in ("README.md", "CORRECTIONS.md"):
+        p = Path(a.docs) / name
+        if p.is_file():
+            docs[name] = p.read_text(encoding="utf-8")
+        else:
+            rep.fail("docs", f"{name} not found")
+    if len(docs) == 2:
+        check_docs(summary, docs["README.md"], docs["CORRECTIONS.md"], rep)
 
     status = "PASS" if not rep.failures else "FAIL"
     lines = [

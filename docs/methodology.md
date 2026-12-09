@@ -88,7 +88,7 @@ The eigendecomposition of the 3x3 covariance matrix was computed using numpy.lin
 
 **Eigenvector Loadings**: The three components (R, G, B) of each eigenvector, indicating the contribution of each channel to that principal axis. Reported to four decimal places. Each eigenvector's sign is arbitrary (`eigh` may return v or −v); all published PC1 loadings are negative. Classifications use absolute loadings and blue independence uses the squared loading, so the sign does not affect them.
 
-**Residual Correlations in PCA Space**: After projecting the centered channel data into the eigenvector basis, pairwise correlations between the projected components are computed. These are zero up to floating-point rounding for all images by construction, reported as 0.000000, confirming correct decomposition. This represents the theoretical ceiling for linear decorrelation achievable by the Karhunen-Loeve Transform [3]. Decorrelation removes linear correlation between components; it does not make them statistically independent.
+**Residual Correlations in PCA Space**: After projecting the centered channel data into the eigenvector basis, pairwise correlations between the projected components are computed. These are zero up to floating-point rounding for all images by construction, reported as 0.000000, confirming correct decomposition. This represents the theoretical ceiling for linear decorrelation achievable by the Karhunen-Loeve Transform [3]. PCA produces mutually uncorrelated principal components; zero correlation does not make them statistically independent.
 
 ---
 
@@ -96,7 +96,7 @@ The eigendecomposition of the 3x3 covariance matrix was computed using numpy.lin
 
 ### 7.1 Condition Number
 
-The condition number is defined as the ratio of the largest to smallest eigenvalue. This measures the elongation of the color distribution ellipsoid in three-dimensional RGB space. High values indicate a near-degenerate distribution where most variance is concentrated along a single axis. Low values indicate a more spherical distribution, with variance spread across all three principal axes. Reported to two decimal places.
+The condition number is defined as the ratio of the largest to smallest eigenvalue. This measures the elongation of the color distribution ellipsoid in three-dimensional RGB space. High values indicate a large disparity between the largest and smallest principal variances; they do not by themselves show that most variance lies along PC1. Low values indicate similar variance along the largest and smallest principal axes. Reported to two decimal places.
 
 ### 7.2 Eigenvalue Ratios
 
@@ -122,7 +122,7 @@ Each image is classified into one of five tiers based on the percentage of total
 | Strongly One-Dimensional | PC1 93-97% | Primary axis captures nearly all variance |
 | Near-Degenerate | PC1 > 97% | Three channels function as near-copies of a single signal |
 
-These thresholds were established in Baetzel (2026) [2] based on the observed clustering of the 24 Kodak images along the PC1 variance axis. The tiers do not overlap in PC1 by construction. Their condition-number ranges overlap (CORRECTIONS.md §3, erratum 5).
+The tier names and assignments are historical. The tiers classify how much variance is concentrated in PC1; PC1 alone does not establish how the remaining variance divides between PC2 and PC3. These thresholds were established in Baetzel (2026) [2] based on the observed clustering of the 24 Kodak images along the PC1 variance axis. The tiers do not overlap in PC1 by construction. Their condition-number ranges overlap (CORRECTIONS.md §3, erratum 5).
 
 ### 7.5 Eigenvector Pattern Classification
 
@@ -202,7 +202,7 @@ The file kodak_suite_master_stats.json contains all 24 per-image records in a si
 
 All computations are deterministic up to floating-point precision. Given the same 24 PNG source files from the Kodak PCD0992 distribution, the same Python environment and the same computation pipeline, the reported values reproduce at their published precision.
 
-The archived records can be verified without the images using `scripts/verify_records.py`, which checks file integrity, internal consistency and classifications. That verification is distinct from pixel-level reproduction.
+The archived records can be verified without the images using `scripts/verify_records.py`, which checks file integrity, internal consistency, classifications and the README and CORRECTIONS.md tables. That verification is distinct from pixel-level reproduction.
 
 The classification thresholds (Section 7.4, 7.5) and redundancy profile logic (Section 10) are fixed parameters, not fitted to data. Changing these thresholds will change the tier assignments and profile text but will not affect any of the underlying computed metrics.
 

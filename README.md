@@ -95,7 +95,7 @@ The 24 images span a wide range of inter-channel redundancy. Condition numbers r
 |Strongly One-Dimensional (PC1 93-97%)|93.36-96.96%|95.39-824.20          |7    |kodim01, kodim08, kodim10, kodim12, kodim15, kodim16, kodim19         |
 |Near-Degenerate (PC1 > 97%)          |97.36-98.42%|160.51-1,739.16       |5    |kodim06, kodim13, kodim17, kodim20, kodim24                           |
 
-Tiers are defined by PC1 variance explained and do not overlap in PC1. Their condition-number ranges overlap: PC1 share and condition number (λ1/λ3) measure different aspects of the eigenvalue spectrum.
+Tiers classify PC1 variance concentration and do not overlap in PC1. Their condition-number ranges overlap: PC1 share and condition number (λ1/λ3) measure different aspects of the eigenvalue spectrum.
 
 ### Eigenvector Loading Patterns
 
@@ -126,17 +126,17 @@ At higher precision, the stored eigenvalues give PC1 shares of 98.4224% (kodim06
 
 ## How to Read a Profile Sheet
 
-**Condition Number** (lambda1/lambda3): Ratio of the largest to smallest eigenvalue. High values indicate a needle-like color distribution concentrated along one axis. Low values indicate a more spherical distribution, with variance spread across all three principal axes.
+**Condition Number** (lambda1/lambda3): Ratio of the largest to smallest eigenvalue. High values indicate a large disparity between the largest and smallest principal variances, an elongated distribution; they do not by themselves show that most variance lies along PC1. Low values indicate a more spherical distribution.
 
 **Blue Channel Independence**: The percentage of blue channel variance that lies off the first principal axis, computed as (1 - (blue_loading_PC1^2 x lambda1 / Var(B))) x 100. Low values indicate blue variance lies almost entirely along the primary axis. High values indicate substantial blue variance along PC2 and PC3. Because those axes also involve R and G, the metric measures departure from the primary axis rather than information unique to blue.
 
-**Dimensionality Tier**: Classification based on PC1 variance explained. Thresholds at 75%, 85%, 93%, and 97% produce five tiers from Three-Dimensional to Near-Degenerate.
+**Dimensionality Tier**: Classification of PC1 variance concentration. Thresholds at 75%, 85%, 93%, and 97% produce five tiers from Three-Dimensional to Near-Degenerate. The tier names are historical; PC1 alone does not establish how the remaining variance divides between PC2 and PC3.
 
 **Eigenvector Pattern**: The loading structure of the first principal component, classified from absolute loadings (eigenvector signs are arbitrary). Identifies which channel or channel pair drives the dominant variance axis: balanced (all channels near-equal), coupled (two channels co-load), or dominant (one channel leads).
 
 **Spatial Autocorrelation** (lag-1): Pearson correlation between each pixel and its immediate neighbor, computed separately for horizontal and vertical directions. Values near 1.0 indicate smooth, spatially coherent image data.
 
-PCA decorrelates the channels: projected components have zero linear correlation. Zero correlation is not statistical independence.
+PCA produces mutually uncorrelated principal components. Zero correlation is not statistical independence.
 
 -----
 
@@ -186,7 +186,7 @@ python3 scripts/verify_records.py
 - **Master consistency.** Each master entry is identical to its per-image JSON.
 - **Internal consistency.** Avg |r|, variance explained, condition number, eigenvalue ratios, covariance trace, eigenvector orthonormality, residual correlations and blue independence are recomputed from the stored values. Each stored value is treated as the interval its published precision implies, so tolerances follow from the rounding.
 - **Classification.** Dimensionality tier, eigenvector pattern (§7.5), blue-independence tier, PC1 dominant channel and redundancy-profile text.
-- **Suite summary.** The extremes and the tier and pattern tables in this README, and the discrepancy lists in CORRECTIONS.md §2.
+- **Documentation.** The tier, pattern and extremes tables in this README, and the discrepancy tables (§2) and condition-number ranges (§3) in CORRECTIONS.md, are read from the documents and compared with values derived from the records.
 
 This verifies the archived records. It does not read the Kodak images and is not a pixel-level reproduction. Each run writes its report to a new folder under `verification_output/`, or to a new or empty folder given with `--output`. Any missing, unexpected, invalid or mismatched value fails the run with exit status 1. `python3 scripts/test_verify_records.py` runs the failure cases on temporary copies.
 
